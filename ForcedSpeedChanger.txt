@@ -44,6 +44,7 @@ local bodyVelocity = nil
 local characterConnections = {}
 local connections = {}
 local hiddenThumbsticks = {}
+local originalAutoRotate = {}
 
 local function connect(signal, callback)
     local connection = signal:Connect(callback)
@@ -367,6 +368,20 @@ local function isOverDragHandle(position)
         and position.Y <= handlePosition.Y + handleSize.Y
 end
 
+connect(dragHandle.InputBegan, function(input)
+    if not joystickEnabled or not joystick.Visible then return end
+    if input.UserInputType ~= Enum.UserInputType.Touch
+    and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+        return
+    end
+
+    if not dragInput then
+        dragInput = input
+        dragStart = input.Position
+        joystickStartPosition = joystick.Position
+    end
+end)
+
 connect(joystick.InputBegan, function(input)
     if not joystickEnabled or not joystick.Visible then return end
     if input.UserInputType ~= Enum.UserInputType.Touch
@@ -503,9 +518,15 @@ connect(RunService.Heartbeat, function()
 
     local direction = getMoveDirection(humanoid)
 
-    -- Keep standard Humanoid turning enabled while this movement controller is active.
+    -- Temporarily enable standard Roblox character turning while the controller is active.
     if joystickEnabled or speedEnabled then
+        if originalAutoRotate[humanoid] == nil then
+            originalAutoRotate[humanoid] = humanoid.AutoRotate
+        end
         humanoid.AutoRotate = true
+    elseif originalAutoRotate[humanoid] ~= nil then
+        humanoid.AutoRotate = originalAutoRotate[humanoid]
+        originalAutoRotate[humanoid] = nil
     end
 
     if joystickEnabled then
@@ -556,6 +577,15 @@ local function cleanup()
     removeForce()
     disconnectAll(connections)
     disconnectAll(characterConnections)
+
+    for humanoid, wasAutoRotate in pairs(originalAutoRotate) do
+        pcall(function()
+            if humanoid and humanoid.Parent then
+                humanoid.AutoRotate = wasAutoRotate
+            end
+        end)
+    end
+    table.clear(originalAutoRotate)
 
     for object, wasVisible in pairs(hiddenThumbsticks) do
         pcall(function()
