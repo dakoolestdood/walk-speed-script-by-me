@@ -238,12 +238,14 @@ end
 -- Drag the floating icon independently.
 do
     local moving = false
+    local moved = false
     local moveInput, startInput, startPosition
 
     floatingIcon.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
             moving = true
+            moved = false
             moveInput = input
             startInput = input.Position
             startPosition = floatingIcon.Position
@@ -253,6 +255,9 @@ do
     connect(UserInputService.InputChanged, function(input)
         if moving and (input == moveInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
             local delta = input.Position - startInput
+            if delta.Magnitude > 8 then
+                moved = true
+            end
             floatingIcon.Position = UDim2.new(
                 startPosition.X.Scale, startPosition.X.Offset + delta.X,
                 startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
@@ -263,6 +268,9 @@ do
     connect(UserInputService.InputEnded, function(input)
         if input == moveInput
         or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if moving and not moved then
+                panel.Visible = not panel.Visible
+            end
             moving = false
             moveInput = nil
         end
@@ -333,6 +341,16 @@ local function setJoystickVector(screenPosition)
 end
 
 local function pointInsideActivationBox(position)
+    local handlePosition = dragHandle.AbsolutePosition
+    local handleSize = dragHandle.AbsoluteSize
+    local onDragHandle =
+        position.X >= handlePosition.X and position.X <= handlePosition.X + handleSize.X
+        and position.Y >= handlePosition.Y and position.Y <= handlePosition.Y + handleSize.Y
+
+    if onDragHandle then
+        return false
+    end
+
     local center = joystick.AbsolutePosition + joystick.AbsoluteSize / 2
     local half = JOYSTICK_SIZE / 2 + ACTIVATION_PADDING
     return math.abs(position.X - center.X) <= half
@@ -518,10 +536,6 @@ end)
 connect(joystickButton.MouseButton1Click, function()
     joystickEnabled = not joystickEnabled
     updateJoystickState()
-end)
-
-connect(floatingIcon.MouseButton1Click, function()
-    panel.Visible = not panel.Visible
 end)
 
 local function cleanup()
