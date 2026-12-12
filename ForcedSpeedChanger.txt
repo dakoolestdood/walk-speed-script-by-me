@@ -280,20 +280,34 @@ end
 -- Custom joystick visuals.
 local joystick = Instance.new("Frame")
 joystick.Name = "CustomJoystick"
-joystick.Size = UDim2.fromOffset(JOYSTICK_SIZE, JOYSTICK_SIZE)
-joystick.Position = UDim2.new(0, 35, 1, -205)
-joystick.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
-joystick.BackgroundTransparency = 0.25
+-- This transparent square is the actual touch-capture region.
+-- It moves as one unit with the visible joystick and captures touches
+-- that begin inside it, so those touches do not rotate the camera.
+local ACTIVATION_SIZE = JOYSTICK_SIZE + 20
+joystick.Size = UDim2.fromOffset(ACTIVATION_SIZE, ACTIVATION_SIZE)
+joystick.Position = UDim2.new(0, 25, 1, -(ACTIVATION_SIZE + 55))
+joystick.BackgroundTransparency = 1
 joystick.BorderSizePixel = 0
+joystick.Active = true
 joystick.Visible = false
 joystick.Parent = screenGui
-corner(joystick, 75)
+
+local joystickBase = Instance.new("Frame")
+joystickBase.Name = "VisibleJoystick"
+joystickBase.Size = UDim2.fromOffset(JOYSTICK_SIZE, JOYSTICK_SIZE)
+joystickBase.Position = UDim2.fromOffset(10, 10)
+joystickBase.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
+joystickBase.BackgroundTransparency = 0.25
+joystickBase.BorderSizePixel = 0
+joystickBase.Active = false
+joystickBase.Parent = joystick
+corner(joystickBase, 75)
 
 local joystickStroke = Instance.new("UIStroke")
 joystickStroke.Color = Color3.fromRGB(190, 195, 220)
 joystickStroke.Thickness = 2
 joystickStroke.Transparency = 0.15
-joystickStroke.Parent = joystick
+joystickStroke.Parent = joystickBase
 
 local knob = Instance.new("Frame")
 knob.Name = "Knob"
@@ -303,7 +317,8 @@ knob.Position = UDim2.fromScale(0.5, 0.5)
 knob.BackgroundColor3 = Color3.fromRGB(125, 137, 220)
 knob.BackgroundTransparency = 0.08
 knob.BorderSizePixel = 0
-knob.Parent = joystick
+knob.Active = false
+knob.Parent = joystickBase
 corner(knob, 27)
 
 -- Small handle at the lower-right corner. Dragging it moves the whole joystick.
@@ -317,7 +332,8 @@ dragHandle.Text = "↗"
 dragHandle.TextColor3 = Color3.fromRGB(35, 35, 40)
 dragHandle.Font = Enum.Font.GothamBold
 dragHandle.TextSize = 16
-dragHandle.Parent = joystick
+dragHandle.ZIndex = 5
+dragHandle.Parent = joystickBase
 corner(dragHandle, 14)
 
 local function setKnobFromVector(vector)
@@ -326,7 +342,7 @@ local function setKnobFromVector(vector)
 end
 
 local function setJoystickVector(screenPosition)
-    local center = joystick.AbsolutePosition + joystick.AbsoluteSize / 2
+    local center = joystickBase.AbsolutePosition + joystickBase.AbsoluteSize / 2
     local delta = Vector2.new(screenPosition.X, screenPosition.Y) - center
     local radius = (JOYSTICK_SIZE - 54) / 2
     if delta.Magnitude > radius then
@@ -340,30 +356,36 @@ local function setJoystickVector(screenPosition)
     setKnobFromVector(joystickVector)
 end
 
-local function pointInsideActivationBox(position)
+-- The activation square receives the initial touch. Once started,
+-- the same touch remains the joystick owner even outside the square.
+local function isOverDragHandle(position)
     local handlePosition = dragHandle.AbsolutePosition
     local handleSize = dragHandle.AbsoluteSize
-    local onDragHandle =
-        position.X >= handlePosition.X and position.X <= handlePosition.X + handleSize.X
-        and position.Y >= handlePosition.Y and position.Y <= handlePosition.Y + handleSize.Y
-
-    if onDragHandle then
-        return false
-    end
-
-    local center = joystick.AbsolutePosition + joystick.AbsoluteSize / 2
-    local half = JOYSTICK_SIZE / 2 + ACTIVATION_PADDING
-    return math.abs(position.X - center.X) <= half
-       and math.abs(position.Y - center.Y) <= half
+    return position.X >= handlePosition.X
+        and position.X <= handlePosition.X + handleSize.X
+        and position.Y >= handlePosition.Y
+        and position.Y <= handlePosition.Y + handleSize.Y
 end
 
--- The drag handle has priority and never activates movement.
-dragHandle.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch
-    or input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragInput = input
-        dragStart = input.Position
-        joystickStartPosition = joystick.Position
+connect(joystick.InputBegan, function(input)
+    if not joystickEnabled or not joystick.Visible then return end
+    if input.UserInputType ~= Enum.UserInputType.Touch
+    and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+        return
+    end
+
+    if isOverDragHandle(input.Position) then
+        if not dragInput then
+            dragInput = input
+            dragStart = input.Position
+            joystickStartPosition = joystick.Position
+        end
+        return
+    end
+
+    if not activeTouch and not dragInput then
+        activeTouch = input
+        setJoystickVector(input.Position)
     end
 end)
 
@@ -376,23 +398,6 @@ connect(UserInputService.InputChanged, function(input)
         )
     elseif activeTouch and input == activeTouch then
         setJoystickVector(input.Position)
-    end
-end)
-
-connect(UserInputService.InputBegan, function(input, processed)
-    if not joystickEnabled or not joystick.Visible or activeTouch or dragInput then
-        return
-    end
-
-    if input.UserInputType ~= Enum.UserInputType.Touch
-    and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
-        return
-    end
-
-    local position = input.Position
-    if pointInsideActivationBox(position) then
-        activeTouch = input
-        setJoystickVector(position)
     end
 end)
 
@@ -497,6 +502,11 @@ connect(RunService.Heartbeat, function()
     end
 
     local direction = getMoveDirection(humanoid)
+
+    -- Keep standard Humanoid turning enabled while this movement controller is active.
+    if joystickEnabled or speedEnabled then
+        humanoid.AutoRotate = true
+    end
 
     if joystickEnabled then
         humanoid:Move(direction, false)
