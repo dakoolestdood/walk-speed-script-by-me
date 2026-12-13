@@ -506,8 +506,11 @@ local function getMoveDirection(humanoid)
     return humanoid.MoveDirection
 end
 
--- Main movement loop.
-connect(RunService.Heartbeat, function()
+-- Drive the custom joystick after Roblox's default input controls update.
+-- This keeps Humanoid.MoveDirection current so AutoRotate turns the character
+-- naturally toward the direction selected by the custom joystick.
+local MOVEMENT_BIND_NAME = "ForcedSpeedChangerMovement"
+RunService:BindToRenderStep(MOVEMENT_BIND_NAME, Enum.RenderPriority.Input.Value + 1, function()
     if destroyed then return end
 
     local _, humanoid, root = getCharacterParts()
@@ -516,35 +519,30 @@ connect(RunService.Heartbeat, function()
         return
     end
 
-    local direction = getMoveDirection(humanoid)
-
-    -- Temporarily enable standard Roblox character turning while the controller is active.
-    if joystickEnabled or speedEnabled then
+    if joystickEnabled then
         if originalAutoRotate[humanoid] == nil then
             originalAutoRotate[humanoid] = humanoid.AutoRotate
         end
         humanoid.AutoRotate = true
+
+        local direction = getMoveDirection(humanoid)
+        humanoid:Move(direction, false)
     elseif originalAutoRotate[humanoid] ~= nil then
         humanoid.AutoRotate = originalAutoRotate[humanoid]
         originalAutoRotate[humanoid] = nil
     end
 
-    -- Feed the world-space movement direction into the Humanoid so Roblox's
-    -- normal AutoRotate behavior turns the character toward travel direction.
-    -- This also keeps rotation working when the custom joystick is disabled
-    -- and the player's regular Roblox controls are being used.
-    if joystickEnabled or speedEnabled then
-        humanoid:Move(direction, false)
+    -- For speed-only mode, preserve Roblox's normal control-generated
+    -- MoveDirection instead of feeding it back through Humanoid:Move().
+    local direction = humanoid.MoveDirection
+    if joystickEnabled then
+        direction = getMoveDirection(humanoid)
     end
 
     if speedEnabled then
         ensureForce(root)
         if bodyVelocity then
-            bodyVelocity.Velocity = Vector3.new(
-                direction.X * speed,
-                0,
-                direction.Z * speed
-            )
+            bodyVelocity.Velocity = Vector3.new(direction.X * speed, 0, direction.Z * speed)
         end
     else
         removeForce()
@@ -579,6 +577,7 @@ local function cleanup()
     speedEnabled = false
     joystickEnabled = false
     removeForce()
+    RunService:UnbindFromRenderStep("ForcedSpeedChangerMovement")
     disconnectAll(connections)
     disconnectAll(characterConnections)
 
