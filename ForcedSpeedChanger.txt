@@ -529,7 +529,11 @@ connect(RunService.Heartbeat, function()
         originalAutoRotate[humanoid] = nil
     end
 
-    if joystickEnabled then
+    -- Feed the world-space movement direction into the Humanoid so Roblox's
+    -- normal AutoRotate behavior turns the character toward travel direction.
+    -- This also keeps rotation working when the custom joystick is disabled
+    -- and the player's regular Roblox controls are being used.
+    if joystickEnabled or speedEnabled then
         humanoid:Move(direction, false)
     end
 
